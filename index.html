@@ -1,8 +1,287 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#176b55"><link rel="manifest" href="manifest.webmanifest"><title>My Budget</title><link rel="stylesheet" href="styles.css"></head><body>
-<header><div><small>PERSONAL FINANCE</small><h1>My Budget</h1><p>50 / 30 / 20 · LKR</p></div><b class="logo">₨</b></header><main>
-<section class="panel"><label>Monthly income (LKR)</label><input id="income" type="number" min="0" inputmode="decimal"><small>Saved on this device</small></section>
-<section class="panel hero"><small>Available this month</small><h2 id="available">LKR 200,000.00</h2><div class="stats"><span>Income <b id="incomeTotal"></b></span><span>Spent <b id="spentTotal"></b></span></div></section>
-<section><h2>Budget breakdown</h2><div id="budgets" class="budgets"></div></section>
-<section class="panel"><div class="heading"><h2>Expenses</h2><button id="add" class="primary">＋ Add expense</button></div><label>Month</label><input id="month" type="month"><div id="expenses"></div></section>
-<section class="panel"><h2>Monthly report</h2><div id="report" class="report"></div></section><footer>Your data stays on this device · My Budget</footer></main>
-<dialog id="dlg"><form id="form"><div class="heading"><h2 id="dlgTitle">Add expense</h2><button type="button" id="close">✕</button></div><label>What did you spend on?</label><input id="title" required maxlength="70"><label>Amount (LKR)</label><input id="amount" type="number" min=".01" step=".01" inputmode="decimal" required><label>Reason / notes</label><input id="reason" maxlength="140"><label>Category</label><select id="category"><option>Essential</option><option>Lifestyle</option><option>Savings</option></select><label>Date</label><input id="date" type="date" required><div class="actions"><button type="button" id="cancel">Cancel</button><button class="primary">Save</button></div></form></dialog><script src="app.js"></script></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Budget — Personal Finance & Expense Tracker</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://www.payhere.lk/lib/payhere.js"></script>
+  <!-- Firebase SDKs (Compat for easy single-file setup) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen antialiased">
+
+  <!-- Top Navigation -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-emerald-600 text-white font-bold flex items-center justify-center text-sm shadow-sm">
+          MB
+        </div>
+        <div>
+          <div class="flex items-center gap-1.5">
+            <span class="font-bold text-slate-900 text-base leading-none">My Budget</span>
+            <span id="planBadge" class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+              Local / Trial
+            </span>
+          </div>
+          <p id="cycleLabel" class="text-[11px] text-slate-500 mt-0.5">Cycle: 1st – End of Month</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 sm:gap-2">
+        <button id="upgradeBtn" onclick="openUpgradeModal()" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white transition cursor-pointer">
+          Upgrade Pro
+        </button>
+        <button onclick="openSettingsModal()" class="text-xs font-medium px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition cursor-pointer">
+          Settings
+        </button>
+        <button id="authActionBtn" onclick="openAuthModal()" class="text-xs font-medium px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition cursor-pointer">
+          Sign In
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-6xl mx-auto px-3 sm:px-5 py-4 space-y-4">
+
+    <!-- Trial / Status Banner -->
+    <div id="statusBanner" class="bg-indigo-50 border border-indigo-200 text-indigo-900 rounded-xl px-3.5 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+      <span id="statusText">Running in browser storage. Sign in to sync with Firebase Cloud or start your 7-day trial.</span>
+      <button onclick="exportCSV()" class="font-semibold text-indigo-700 hover:underline cursor-pointer">Export CSV</button>
+    </div>
+
+    <!-- Top Summary Cards -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-2xs">
+        <p class="text-[11px] font-medium text-slate-500 uppercase tracking-wide">Cycle Income</p>
+        <p id="totalIncome" class="text-lg sm:text-xl font-bold text-emerald-600 mt-1">0.00</p>
+        <p id="incomeCount" class="text-[11px] text-slate-400 mt-0.5">0 income entries</p>
+      </div>
+
+      <div class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-2xs">
+        <p class="text-[11px] font-medium text-slate-500 uppercase tracking-wide">Cycle Expense</p>
+        <p id="totalExpense" class="text-lg sm:text-xl font-bold text-rose-600 mt-1">0.00</p>
+        <p id="expenseCount" class="text-[11px] text-slate-400 mt-0.5">0 expense entries</p>
+      </div>
+
+      <div class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-2xs">
+        <p class="text-[11px] font-medium text-slate-500 uppercase tracking-wide">Remaining Budget</p>
+        <p id="remainingBudget" class="text-lg sm:text-xl font-bold text-slate-900 mt-1">0.00</p>
+        <p id="remainingHint" class="text-[11px] text-slate-400 mt-0.5">Income minus expenses</p>
+      </div>
+
+      <div class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-2xs">
+        <p class="text-[11px] font-medium text-slate-500 uppercase tracking-wide">Split Ratio</p>
+        <p id="splitSummary" class="text-base sm:text-lg font-bold text-indigo-600 mt-1">50% / 30% / 20%</p>
+        <p class="text-[11px] text-slate-400 mt-0.5">Essential · Lifestyle · Saving</p>
+      </div>
+    </section>
+
+    <!-- 3 Budget Buckets (Essential / Lifestyle / Saving) -->
+    <section class="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <!-- Essential -->
+      <div id="card-essential" class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-2xs">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-800">1. Essential (<span id="pct-essential">50</span>%)</span>
+          <span id="badge-essential" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">OK</span>
+        </div>
+        <div class="mt-2 flex items-baseline justify-between text-xs">
+          <span class="text-slate-500">Spent: <strong id="spent-essential" class="text-slate-800">0.00</strong></span>
+          <span class="text-slate-500">Limit: <strong id="limit-essential" class="text-slate-800">0.00</strong></span>
+        </div>
+        <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-2">
+          <div id="bar-essential" class="h-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div>
+        </div>
+        <p class="text-[11px] text-slate-500 mt-1.5">Left: <strong id="left-essential" class="text-emerald-700">0.00</strong></p>
+      </div>
+
+      <!-- Lifestyle -->
+      <div id="card-lifestyle" class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-2xs">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-800">2. Lifestyle (<span id="pct-lifestyle">30</span>%)</span>
+          <span id="badge-lifestyle" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">OK</span>
+        </div>
+        <div class="mt-2 flex items-baseline justify-between text-xs">
+          <span class="text-slate-500">Spent: <strong id="spent-lifestyle" class="text-slate-800">0.00</strong></span>
+          <span class="text-slate-500">Limit: <strong id="limit-lifestyle" class="text-slate-800">0.00</strong></span>
+        </div>
+        <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-2">
+          <div id="bar-lifestyle" class="h-full bg-indigo-500 transition-all duration-300" style="width: 0%"></div>
+        </div>
+        <p class="text-[11px] text-slate-500 mt-1.5">Left: <strong id="left-lifestyle" class="text-indigo-700">0.00</strong></p>
+      </div>
+
+      <!-- Saving -->
+      <div id="card-saving" class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-2xs">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-800">3. Saving (<span id="pct-saving">20</span>%)</span>
+          <span id="badge-saving" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700">Target</span>
+        </div>
+        <div class="mt-2 flex items-baseline justify-between text-xs">
+          <span class="text-slate-500">Allocated: <strong id="spent-saving" class="text-slate-800">0.00</strong></span>
+          <span class="text-slate-500">Goal: <strong id="limit-saving" class="text-slate-800">0.00</strong></span>
+        </div>
+        <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-2">
+          <div id="bar-saving" class="h-full bg-amber-500 transition-all duration-300" style="width: 0%"></div>
+        </div>
+        <p class="text-[11px] text-slate-500 mt-1.5">Remaining Goal: <strong id="left-saving" class="text-amber-700">0.00</strong></p>
+      </div>
+    </section>
+
+    <!-- Entry Forms + Chart -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <!-- Add Transaction Form -->
+      <div class="lg:col-span-7 bg-white rounded-xl p-4 border border-slate-200 shadow-2xs">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-bold text-slate-900">Add Income or Expense</h2>
+          <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs">
+            <button type="button" id="tabExpense" onclick="setEntryType('expense')" class="px-3 py-1 rounded-md font-semibold bg-white text-rose-600 shadow-2xs cursor-pointer">
+              Expense
+            </button>
+            <button type="button" id="tabIncome" onclick="setEntryType('income')" class="px-3 py-1 rounded-md font-semibold text-slate-600 hover:text-slate-900 cursor-pointer">
+              Income
+            </button>
+          </div>
+        </div>
+
+        <form id="entryForm" onsubmit="handleAddEntry(event)" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <input type="hidden" id="entryType" value="expense" />
+
+          <div>
+            <label class="block font-medium text-slate-600 mb-1">Date</label>
+            <input type="date" id="entryDate" required class="w-full rounded-lg border border-slate-300 px-2.5 py-2 focus:outline-none focus:border-emerald-500" />
+          </div>
+
+          <div>
+            <label class="block font-medium text-slate-600 mb-1">Amount</label>
+            <input type="number" step="0.01" min="0.01" id="entryAmount" placeholder="0.00" required class="w-full rounded-lg border border-slate-300 px-2.5 py-2 focus:outline-none focus:border-emerald-500" />
+          </div>
+
+          <div id="categoryField">
+            <label class="block font-medium text-slate-600 mb-1">Category</label>
+            <select id="entryCategory" class="w-full rounded-lg border border-slate-300 px-2.5 py-2 bg-white focus:outline-none focus:border-emerald-500">
+              <option value="essential">Essential</option>
+              <option value="lifestyle">Lifestyle</option>
+              <option value="saving">Saving</option>
+            </select>
+          </div>
+
+          <div class="sm:col-span-1" id="reasonField">
+            <label class="block font-medium text-slate-600 mb-1">Reason / Source</label>
+            <input type="text" id="entryReason" placeholder="e.g. Groceries, Salary, Fuel" required class="w-full rounded-lg border border-slate-300 px-2.5 py-2 focus:outline-none focus:border-emerald-500" />
+          </div>
+
+          <div class="sm:col-span-2 flex justify-end pt-1">
+            <button type="submit" id="submitEntryBtn" class="w-full sm:w-auto px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold transition cursor-pointer">
+              Save Expense
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Visual Chart -->
+      <div class="lg:col-span-5 bg-white rounded-xl p-4 border border-slate-200 shadow-2xs flex flex-col justify-between">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-sm font-bold text-slate-900">Budget vs Usage</h2>
+          <span class="text-[11px] text-slate-400">Current Cycle</span>
+        </div>
+        <div class="h-44 flex items-center justify-center relative">
+          <canvas id="budgetChart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Transactions Table -->
+    <section class="bg-white rounded-xl p-4 border border-slate-200 shadow-2xs">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h2 class="text-sm font-bold text-slate-900">Transactions in Current Cycle</h2>
+        <div class="flex items-center gap-2 text-xs">
+          <select id="filterCategory" onchange="renderAll()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white">
+            <option value="all">All Types & Categories</option>
+            <option value="income">Income Only</option>
+            <option value="essential">Essential</option>
+            <option value="lifestyle">Lifestyle</option>
+            <option value="saving">Saving</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto scrollbar-thin">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr class="border-b border-slate-200 text-slate-500">
+              <th class="py-2 pr-3 font-semibold">Date</th>
+              <th class="py-2 px-3 font-semibold">Reason</th>
+              <th class="py-2 px-3 font-semibold">Category</th>
+              <th class="py-2 px-3 font-semibold text-right">Amount</th>
+              <th class="py-2 pl-3 font-semibold text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody id="transactionsBody" class="divide-y divide-slate-100">
+            <tr>
+              <td colspan="5" class="py-6 text-center text-slate-400">No transactions yet. Add your income or expense above.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Settings Modal (Cycle Day & Percentages) -->
+  <div id="settingsModal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-slate-900">Budget Cycle & Split Settings</h3>
+        <button onclick="closeModal('settingsModal')" class="text-slate-400 hover:text-slate-700 text-lg leading-none cursor-pointer">&times;</button>
+      </div>
+
+      <div class="space-y-3 text-xs">
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">Cycle Start Day (1–28, e.g. Payday on 10th)</label>
+          <input type="number" min="1" max="28" id="cfgCycleDay" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          <p class="text-[11px] text-slate-500 mt-1">Example: Setting 10 runs each cycle from the 10th to the 9th of next month.</p>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Essential %</label>
+            <input type="number" min="0" max="100" id="cfgEssential" class="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Lifestyle %</label>
+            <input type="number" min="0" max="100" id="cfgLifestyle" class="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Saving %</label>
+            <input type="number" min="0" max="100" id="cfgSaving" class="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+          </div>
+        </div>
+        <p id="pctError" class="text-[11px] text-rose-600 hidden">Percentages should total 100%.</p>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeModal('settingsModal')" class="px-3.5 py-2 rounded-lg text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 cursor-pointer">Cancel</button>
+        <button onclick="saveSettings()" class="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 cursor-pointer">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auth Modal (Firebase Email/Password) -->
+  <div id="authModal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-slate-900">Account & Cloud Sync</h3>
+        <button onclick="closeModal('authModal')" class="text-slate-400 hover:text-slate-700 text-lg leading-none cursor-pointer">&times;</button>
+      </div>
+
+      <div id="
